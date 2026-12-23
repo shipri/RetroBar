@@ -7,8 +7,10 @@ using ManagedShell.WindowsTasks;
 using ManagedShell.WindowsTray;
 using RetroBar.Utilities;
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -55,6 +57,13 @@ namespace RetroBar
         private readonly Updater _updater;
         private bool _fullScreenSuppressed;
         private int _openMenus;
+        private readonly HashSet<object> _openMenuObjects = new HashSet<object>();
+        private DispatcherTimer _autoHideWatchdog;
+        private bool _isAutoHidden;
+        private DateTime _autoHideShownAt = DateTime.MinValue;
+        private DateTime _autoHideRequestedAt = DateTime.MinValue;
+
+        private static readonly TimeSpan AutoHideGrace = TimeSpan.FromMilliseconds(1200);
         
         public WindowManager windowManager;
         public HotkeyManager hotkeyManager;
@@ -77,6 +86,13 @@ namespace RetroBar
             };
 
             _maximizedWindowTimer.Tick += MaximizedWindowTimer_Tick;
+
+            _autoHideWatchdog = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromMilliseconds(500)
+            };
+            _autoHideWatchdog.Tick += AutoHideWatchdog_Tick;
+            _autoHideWatchdog.Start();
 
             // Only themes that opt in via AlternatesAppearanceWhenMaximized need the polling.
             if (AlternatesAppearanceWhenMaximized())
@@ -375,6 +391,13 @@ namespace RetroBar
                 _maximizedWindowTimer = null;
             }
 
+            if (_autoHideWatchdog != null)
+            {
+                _autoHideWatchdog.Stop();
+                _autoHideWatchdog.Tick -= AutoHideWatchdog_Tick;
+                _autoHideWatchdog = null;
+            }
+
             if (AllowClose)
             {
                 QuickLaunchToolbar.Visibility = Visibility.Collapsed;
@@ -409,7 +432,144 @@ namespace RetroBar
 
         protected override bool ShouldAllowAutoHide()
         {
-            return (!_startMenuOpen || !Screen.Primary) && _openMenus < 1 && base.ShouldAllowAutoHide();
+            if (AppBarMode != AppBarMode.AutoHide)
+            {
+                return false;
+            }
+
+            if ((_startMenuOpen && Screen.Primary) || HasOpenMenu)
+            {
+                return false;
+            }
+
+            if (base.ShouldAllowAutoHide())
+            {
+                return true;
+            }
+
+            // The base window keeps "mouse is inside", "a menu is open" and "a drag is in
+            // progress" as flags set by mouse/drag events. Those events do go missing (a
+            // pin drag that ends on another window, Task View, a desktop switch, a popup
+            // that swallows the mouse leave), and a stale flag kept the taskbar on screen
+            // until something else re-triggered the state - which looked like "auto hide
+            // stops hiding until I open the properties window".
+            //
+            // When the pointer really is away and nothing is holding the bar open, do not
+            // let a stale flag win.
+            return !IsHeldOpen();
+        }
+
+        private bool IsHeldOpen()
+        {
+            if (Mouse.Captured != null)
+            {
+                // A menu, jump list or the hidden-icons popup owns the mouse.
+                return true;
+            }
+
+            if (Mouse.LeftButton == MouseButtonState.Pressed)
+            {
+                // Mid-drag or mid-resize.
+                return true;
+            }
+
+            return IsPointerOverTaskbar();
+        }
+
+        private bool IsPointerOverTaskbar()
+        {
+            if (IsMouseOver)
+            {
+                return true;
+            }
+
+            try
+            {
+                if (GetCursorPos(out CursorPoint point))
+                {
+                    Point local = PointFromScreen(new Point(point.X, point.Y));
+
+                    return local.X >= 0 && local.Y >= 0 && local.X < ActualWidth && local.Y < ActualHeight;
+                }
+            }
+            catch (Exception)
+            {
+                // Fall through: treat it as "not over the bar" so auto hide can recover.
+            }
+
+            return false;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct CursorPoint
+        {
+            public int X;
+            public int Y;
+        }
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetCursorPos(out CursorPoint point);
+
+        /// <summary>
+        /// Re-arms auto hide when an animation was missed. The base window only animates in
+        /// response to state *changes*, so one lost event means the bar stays where it is.
+        /// </summary>
+        private void AutoHideWatchdog_Tick(object sender, EventArgs e)
+        {
+            if (AppBarMode != AppBarMode.AutoHide)
+            {
+                return;
+            }
+
+            // Menus that never reported being closed would keep auto hide off forever.
+            if (PruneOpenMenus())
+            {
+                OnPropertyChanged(nameof(AllowAutoHide));
+            }
+
+            if (!AllowAutoHide || _isAutoHidden)
+            {
+                return;
+            }
+
+            // Give a fresh reveal (peek or the shell showing the bar) its moment.
+            if (DateTime.UtcNow - _autoHideShownAt < AutoHideGrace)
+            {
+                return;
+            }
+
+            // Do not restart an animation that is already on its way.
+            if (DateTime.UtcNow - _autoHideRequestedAt < AutoHideGrace)
+            {
+                return;
+            }
+
+            // Everything says it may hide, but it is still on screen: ask the base window to
+            // run the hide animation again.
+            _autoHideRequestedAt = DateTime.UtcNow;
+            OnPropertyChanged(nameof(AllowAutoHide));
+        }
+
+        private bool HasOpenMenu => _openMenus > 0 || _openMenuObjects.Count > 0;
+
+        private bool PruneOpenMenus()
+        {
+            if (_openMenuObjects.Count == 0)
+            {
+                return false;
+            }
+
+            int before = _openMenuObjects.Count;
+
+            _openMenuObjects.RemoveWhere(menu => menu switch
+            {
+                System.Windows.Controls.ContextMenu contextMenu => !contextMenu.IsOpen,
+                System.Windows.Controls.Primitives.Popup popup => !popup.IsOpen,
+                _ => false
+            });
+
+            return _openMenuObjects.Count != before;
         }
 
         protected override void OnAutoHideAnimationBegin(bool isHiding)
@@ -433,6 +593,13 @@ namespace RetroBar
         protected override void OnAutoHideAnimationComplete(bool isHiding)
         {
             base.OnAutoHideAnimationComplete(isHiding);
+
+            _isAutoHidden = isHiding;
+
+            if (!isHiding)
+            {
+                _autoHideShownAt = DateTime.UtcNow;
+            }
 
             if (isHiding && Settings.Instance.AutoHideTransparent && AllowsTransparency && AllowAutoHide)
             {
@@ -621,8 +788,27 @@ namespace RetroBar
 
         public void AddOpenMenu()
         {
+            AddOpenMenu(null);
+        }
+
+        /// <summary>
+        /// Tells the taskbar that a menu of ours (a popup outside the window, like the
+        /// language menu) is open, so auto hide leaves it alone. Pass the menu itself: a menu
+        /// that closes without raising its Closed event is then dropped by the watchdog
+        /// instead of holding the taskbar open forever.
+        /// </summary>
+        public void AddOpenMenu(object menu)
+        {
             bool currentAutoHide = AllowAutoHide;
-            _openMenus++;
+
+            if (menu != null)
+            {
+                _openMenuObjects.Add(menu);
+            }
+            else
+            {
+                _openMenus++;
+            }
 
             if (AllowAutoHide != currentAutoHide)
             {
@@ -632,8 +818,21 @@ namespace RetroBar
 
         public void RemoveOpenMenu()
         {
+            RemoveOpenMenu(null);
+        }
+
+        public void RemoveOpenMenu(object menu)
+        {
             bool currentAutoHide = AllowAutoHide;
-            _openMenus--;
+
+            if (menu != null)
+            {
+                _openMenuObjects.Remove(menu);
+            }
+            else if (_openMenus > 0)
+            {
+                _openMenus--;
+            }
 
             if (AllowAutoHide != currentAutoHide)
             {

@@ -126,6 +126,7 @@ namespace RetroBar.Controls
             if (!isLoaded && Tasks != null && Host != null)
             {
                 taskbarItems = Tasks.CreateGroupedWindowsCollection();
+                TaskWindowVisibility.Register(taskbarItems);
                 if (taskbarItems != null)
                 {
                     taskbarItems.CollectionChanged += GroupedWindows_CollectionChanged;
@@ -631,6 +632,8 @@ namespace RetroBar.Controls
 
             Settings.Instance.PropertyChanged -= Settings_PropertyChanged;
             PinnedTaskbarOrder.OrderChanged -= PinnedTaskbarOrder_OrderChanged;
+
+            TaskWindowVisibility.Unregister(taskbarItems);
 
             isLoaded = false;
         }

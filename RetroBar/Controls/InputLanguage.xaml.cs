@@ -229,11 +229,11 @@ namespace RetroBar.Controls
 
             menu.Closed += (sender, e) =>
             {
-                Host?.RemoveOpenMenu();
+                Host?.RemoveOpenMenu(menu);
             };
 
             menu.PlacementTarget = InputLanguageButton;
-            Host?.AddOpenMenu();
+            Host?.AddOpenMenu(menu);
             menu.IsOpen = true;
         }
 

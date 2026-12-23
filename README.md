@@ -276,6 +276,36 @@ Three things made the tray feel "haunted" in the XP themes and are fixed:
   longer close it again, and a click that lands on the chevron only because it just slid
   under the cursor (the tray re-laid itself out) is ignored.
 
+### Apps stay on the taskbar across desktops and Task View
+Windows decides whether a window belongs on the taskbar by *cloaking* it: every window
+of another virtual desktop is cloaked, everything is cloaked while Task View (Win+Tab) is
+open, and dormant UWP windows stay cloaked. ManagedShell reacts to the cloak/uncloak
+notifications, but a desktop switch or Task View can drop some of them — such a window
+stays marked as hidden and its button disappears until RetroBar is restarted.
+
+`Utilities/TaskWindowVisibility.cs` re-reads the real state (`SetShowInTaskbar()`, which
+queries `DWMWA_CLOAKED`) for every window **immediately after a desktop switch**
+(`EVENT_SYSTEM_DESKTOPSWITCH`) and on a 750 ms poll as the safety net for events that
+never arrive. Missing apps therefore come back on their own within a fraction of a
+second instead of needing a restart or a properties-window visit.
+
+### Auto hide that keeps working
+The base appbar window only animates when one of its state flags *changes* ("mouse
+inside", "a menu is open", "a drag is in progress"). Those flags are set from mouse and
+drag events, and a lost event leaves the flag stuck: a pin drag that ends over another
+window, a popup that swallows the mouse leave, or a desktop switch could leave the
+taskbar permanently shown — the classic "auto hide stopped until I opened the properties
+window".
+
+Two changes make that self-healing:
+
+- `ShouldAllowAutoHide()` no longer trusts the stale flags when the pointer really is
+  away and nothing holds the bar open (no mouse capture, no pressed button);
+- a 500 ms watchdog re-requests the hide animation when the bar should be hidden but is
+  still on screen, and prunes menus that never reported being closed (they are tracked by
+  object now instead of by a counter, so a menu whose `Closed` event is missed can no
+  longer disable auto hide for good).
+
 ### Taskbar scale down to 50%
 The scale slider in *Properties → Taskbar* now goes from **50%** to 200% (it used to
 start at 100%).

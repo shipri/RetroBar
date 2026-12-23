@@ -201,7 +201,7 @@ jobs:
       uses: softprops/action-gh-release@v2
       with:
         tag_name: custom-build
-        name: RetroBar (custom build 3.1)
+        name: RetroBar (custom build 3.2)
         body: |
           Ready to install **build 2** of the customized RetroBar fork.
 
