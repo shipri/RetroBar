@@ -302,7 +302,7 @@ change, and a bar that keeps working when an event goes missing.
 
 - `ShouldAllowAutoHide()` no longer trusts the stale flags when the pointer really is
   away and nothing holds the bar open (no mouse capture, no pressed button);
-- a watchdog (twice a second) only corrects the bar when its actual state does not match
+- a watchdog (ten times a second, one cursor read) only corrects the bar when its actual state does not match
   what the pointer says it should be: it asks for a hide when the bar is still on screen
   with the pointer away, and for a show when the bar is hidden and the pointer is already
   at the screen edge (a missed mouse-enter otherwise left no way to open it). It never
@@ -311,8 +311,10 @@ change, and a bar that keeps working when an event goes missing.
   one (restarting it made the slide lag and stutter);
 - the reveal area is the classic XP one: a few pixels (DPI-scaled) at the screen edge bring
   the bar up, the pointer on the bar keeps it open, and nothing pops up just because the
-  pointer passes nearby. The pointer is checked every 100 ms while the bar is hidden, so
-  reaching for the edge feels instant;
+  pointer passes nearby. While the bar is hidden a low level mouse hook watches the mouse
+  moves themselves (installed only while hidden, released when the bar is up), so touching
+  the edge brings it up on that very mouse move; a 100 ms poll is kept as a fallback for
+  when the pointer is already resting at the edge without moving;
 - **the two speeds are settings** (*Properties → Taskbar*, right below "Enable auto hide"):
   **Taskbar appears** and **Taskbar hides**, each *Immediately* / *Fast* / *Normal*, plus a
   **Default** button. The shipped default is *Immediately* for appearing (no sliding

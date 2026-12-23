@@ -59,15 +59,19 @@ namespace RetroBar
         private int _openMenus;
         private readonly HashSet<object> _openMenuObjects = new HashSet<object>();
         private DispatcherTimer _autoHideWatchdog;
+        private LowLevelMouseHook _autoHideMouseHook;
         private bool _isAutoHidden;
         private bool _lastDesiredHidden;
         private DateTime _autoHideAnimatingUntil = DateTime.MinValue;
-        private DateTime _autoHideNextActionAt = DateTime.MinValue;
+        private DateTime _autoHideLastShowRequestAt = DateTime.MinValue;
+        private DateTime _autoHideLastHideRequestAt = DateTime.MinValue;
 
-        // How long after an animation we wait before believing it finished, and the minimum
-        // pause between two corrections.
-        private static readonly TimeSpan AutoHideSettle = TimeSpan.FromMilliseconds(150);
-        private static readonly TimeSpan AutoHideRetry = TimeSpan.FromMilliseconds(1200);
+        // How long after an animation we wait before believing it finished, plus the minimum
+        // pause between two corrections of the same kind. Showing gets a much shorter one:
+        // waiting to come up is what feels broken, waiting to go away is expected.
+        private static readonly TimeSpan AutoHideSettle = TimeSpan.FromMilliseconds(40);
+        private static readonly TimeSpan AutoHideShowMinInterval = TimeSpan.FromMilliseconds(80);
+        private static readonly TimeSpan AutoHideHideMinInterval = TimeSpan.FromMilliseconds(600);
         
         public WindowManager windowManager;
         public HotkeyManager hotkeyManager;
@@ -99,6 +103,8 @@ namespace RetroBar
             };
             _autoHideWatchdog.Tick += AutoHideWatchdog_Tick;
             _autoHideWatchdog.Start();
+
+
 
             // Only themes that opt in via AlternatesAppearanceWhenMaximized need the polling.
             if (AlternatesAppearanceWhenMaximized())
@@ -410,6 +416,13 @@ namespace RetroBar
                 _autoHideWatchdog = null;
             }
 
+            if (_autoHideMouseHook != null)
+            {
+                _autoHideMouseHook.LowLevelMouseEvent -= AutoHideMouseHook_LowLevelMouseEvent;
+                _autoHideMouseHook.Dispose();
+                _autoHideMouseHook = null;
+            }
+
             if (AllowClose)
             {
                 QuickLaunchToolbar.Visibility = Visibility.Collapsed;
@@ -538,21 +551,84 @@ namespace RetroBar
                 return false;
             }
 
+            return IsPointAtRevealEdge(point.X, point.Y);
+        }
+
+        private bool IsPointAtRevealEdge(int x, int y)
+        {
             var bounds = Screen.Bounds;
             double scale = DpiScale > 0 ? DpiScale : 1;
-            int reveal = Math.Max(2, (int)Math.Round(4 * scale));
+            int reveal = Math.Max(2, (int)Math.Round(6 * scale));
 
             switch (AppBarEdge)
             {
                 case AppBarEdge.Top:
-                    return point.Y >= bounds.Top - reveal && point.Y <= bounds.Top + reveal;
+                    return y >= bounds.Top - reveal && y <= bounds.Top + reveal;
                 case AppBarEdge.Left:
-                    return point.X >= bounds.Left - reveal && point.X <= bounds.Left + reveal;
+                    return x >= bounds.Left - reveal && x <= bounds.Left + reveal;
                 case AppBarEdge.Right:
-                    return point.X >= bounds.Right - reveal && point.X <= bounds.Right + reveal;
+                    return x >= bounds.Right - reveal && x <= bounds.Right + reveal;
                 default:
-                    return point.Y >= bounds.Bottom - reveal && point.Y <= bounds.Bottom + reveal;
+                    return y >= bounds.Bottom - reveal && y <= bounds.Bottom + reveal;
             }
+        }
+
+        /// <summary>
+        /// The low level mouse hook is only kept while the bar is actually hidden: it makes
+        /// the reveal react to the mouse move itself instead of waiting for the next poll,
+        /// and it is not needed while the bar is on screen.
+        /// </summary>
+        private void UpdateAutoHideHook()
+        {
+            bool needed = _isAutoHidden && AppBarMode == AppBarMode.AutoHide;
+
+            if (needed == (_autoHideMouseHook != null))
+            {
+                return;
+            }
+
+            if (!needed)
+            {
+                _autoHideMouseHook.LowLevelMouseEvent -= AutoHideMouseHook_LowLevelMouseEvent;
+                _autoHideMouseHook.Dispose();
+                _autoHideMouseHook = null;
+                return;
+            }
+
+            try
+            {
+                LowLevelMouseHook hook = new LowLevelMouseHook();
+                hook.LowLevelMouseEvent += AutoHideMouseHook_LowLevelMouseEvent;
+
+                if (!hook.Initialize())
+                {
+                    hook.LowLevelMouseEvent -= AutoHideMouseHook_LowLevelMouseEvent;
+                    return;
+                }
+
+                _autoHideMouseHook = hook;
+            }
+            catch (Exception ex)
+            {
+                ShellLogger.Debug($"Taskbar: unable to watch the mouse for auto hide: {ex.Message}");
+            }
+        }
+
+        private void AutoHideMouseHook_LowLevelMouseEvent(object sender, LowLevelMouseHook.LowLevelMouseEventArgs e)
+        {
+            if (!_isAutoHidden || AppBarMode != AppBarMode.AutoHide || e.Message != NativeMethods.WM.MOUSEMOVE)
+            {
+                return;
+            }
+
+            if (!IsPointAtRevealEdge(e.HookStruct.pt.X, e.HookStruct.pt.Y))
+            {
+                return;
+            }
+
+            // Never do window work inside the hook itself - queue it at the front of the
+            // dispatcher queue so the bar comes up on this very mouse move.
+            Dispatcher.BeginInvoke(new Action(() => RequestAutoHideState(false, AutoHideShowMinInterval)), DispatcherPriority.Send);
         }
 
         private bool TryGetPointerGeometry(out Point cursor, out Rect barRect)
@@ -622,6 +698,7 @@ namespace RetroBar
             }
 
             PruneOpenMenus();
+            UpdateAutoHideHook();
 
             // Let an animation that is under way finish.
             if (DateTime.UtcNow < _autoHideAnimatingUntil)
@@ -635,20 +712,48 @@ namespace RetroBar
                 || Mouse.LeftButton == MouseButtonState.Pressed
                 || (_isAutoHidden ? IsPointerAtRevealEdge() : IsPointerOverBar());
 
-            bool desiredHidden = !mustShow;
+            RequestAutoHideState(!mustShow, mustShow ? AutoHideShowMinInterval : AutoHideHideMinInterval);
+        }
 
-            if (desiredHidden == _lastDesiredHidden && _isAutoHidden == desiredHidden)
+        /// <summary>
+        /// Asks for the hide/show animation that the base window missed. Only a real state
+        /// mismatch triggers anything, and each direction has its own minimum interval, so a
+        /// correction never restarts an animation that is already running.
+        /// </summary>
+        private void RequestAutoHideState(bool hide, TimeSpan minInterval)
+        {
+            if (AppBarMode != AppBarMode.AutoHide)
             {
                 return;
             }
 
-            if (DateTime.UtcNow < _autoHideNextActionAt)
+            if (DateTime.UtcNow < _autoHideAnimatingUntil)
             {
                 return;
             }
 
-            _lastDesiredHidden = desiredHidden;
-            _autoHideNextActionAt = DateTime.UtcNow + AutoHideRetry;
+            if (_lastDesiredHidden == hide && _isAutoHidden == hide)
+            {
+                return;
+            }
+
+            DateTime lastRequest = hide ? _autoHideLastHideRequestAt : _autoHideLastShowRequestAt;
+
+            if (DateTime.UtcNow - lastRequest < minInterval)
+            {
+                return;
+            }
+
+            if (hide)
+            {
+                _autoHideLastHideRequestAt = DateTime.UtcNow;
+            }
+            else
+            {
+                _autoHideLastShowRequestAt = DateTime.UtcNow;
+            }
+
+            _lastDesiredHidden = hide;
             OnPropertyChanged(nameof(AllowAutoHide));
         }
 
@@ -703,6 +808,7 @@ namespace RetroBar
 
             _isAutoHidden = isHiding;
             _lastDesiredHidden = isHiding;
+            UpdateAutoHideHook();
 
             if (isHiding && Settings.Instance.AutoHideTransparent && AllowsTransparency && AllowAutoHide)
             {
