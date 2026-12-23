@@ -301,10 +301,21 @@ Two changes make that self-healing:
 
 - `ShouldAllowAutoHide()` no longer trusts the stale flags when the pointer really is
   away and nothing holds the bar open (no mouse capture, no pressed button);
-- a 500 ms watchdog re-requests the hide animation when the bar should be hidden but is
-  still on screen, and prunes menus that never reported being closed (they are tracked by
-  object now instead of by a counter, so a menu whose `Closed` event is missed can no
-  longer disable auto hide for good).
+- a 500 ms watchdog re-requests the animation whenever the bar is in the wrong state, in
+  **both** directions: it asks for a hide when the bar should be gone but is still on
+  screen, and it brings the bar up when it is hidden and the pointer is already at the
+  screen edge (the base window only animates on state *changes*, so a missed mouse-enter
+  used to leave the taskbar with no way to come back — "hard to open");
+- an auto-hide bar has a reveal zone of a few pixels at the screen edge; while hidden, a
+  5 px band counts as "the pointer is here", and while shown an 8 px band keeps the bar
+  from vanishing out from under the pointer;
+- the watchdog also restores the *mode* itself: if auto hide is enabled in the settings but
+  the window ended up in normal-bar mode (which happens when the appbar is re-created
+  after a display or desktop change), it switches back to auto hide instead of doing
+  nothing until the properties window is opened;
+- menus that never reported being closed are pruned (they are tracked by object now
+  instead of by a counter, so a menu whose `Closed` event is missed can no longer disable
+  auto hide for good).
 
 ### Taskbar scale down to 50%
 The scale slider in *Properties → Taskbar* now goes from **50%** to 200% (it used to
