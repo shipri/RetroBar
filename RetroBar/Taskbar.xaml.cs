@@ -60,11 +60,14 @@ namespace RetroBar
         private readonly HashSet<object> _openMenuObjects = new HashSet<object>();
         private DispatcherTimer _autoHideWatchdog;
         private bool _isAutoHidden;
-        private DateTime _autoHideShownAt = DateTime.MinValue;
-        private DateTime _autoHideRequestedAt = DateTime.MinValue;
+        private bool _lastDesiredHidden;
+        private DateTime _autoHideAnimatingUntil = DateTime.MinValue;
+        private DateTime _autoHideNextActionAt = DateTime.MinValue;
 
-        private static readonly TimeSpan AutoHideGrace = TimeSpan.FromMilliseconds(1200);
-        private static readonly TimeSpan AutoHideRequestInterval = TimeSpan.FromMilliseconds(450);
+        // How long after an animation we wait before believing it finished, and the minimum
+        // pause between two corrections.
+        private static readonly TimeSpan AutoHideSettle = TimeSpan.FromMilliseconds(150);
+        private static readonly TimeSpan AutoHideRetry = TimeSpan.FromMilliseconds(1200);
         
         public WindowManager windowManager;
         public HotkeyManager hotkeyManager;
@@ -443,17 +446,6 @@ namespace RetroBar
                 return false;
             }
 
-            // Where the pointer really is decides this, not the flags the base window
-            // collected from mouse and drag events. Those events do go missing (a drag that
-            // ends over another window, Task View, a desktop switch, a popup that swallows
-            // the mouse leave), and a stale flag either kept the bar on screen forever or -
-            // the other way round - kept it hidden while the pointer was already waiting at
-            // the screen edge for it to come up.
-            if (IsPointerHoldingOpen())
-            {
-                return false;
-            }
-
             if (Mouse.Captured != null)
             {
                 // A menu, a jump list or our hidden-icons popup owns the mouse.
@@ -466,14 +458,18 @@ namespace RetroBar
                 return false;
             }
 
-            return true;
+            // The pointer decides this, not the "mouse is inside"/"drag in progress" flags
+            // the base window collects from events: a lost event leaves one of them stuck
+            // and the bar would stay in the wrong state until something unrelated changed
+            // the state again.
+            //
+            // Hidden: only the few pixels at the screen edge bring the bar up.
+            // Shown:   the pointer on the bar keeps it open.
+            return _isAutoHidden ? !IsPointerAtRevealEdge() : !IsPointerOverBar();
         }
 
-        /// <summary>
-        /// True when the pointer is on the taskbar, or in the thin band next to it that
-        /// reveals an auto hidden taskbar (the Windows XP reveal zone).
-        /// </summary>
-        private bool IsPointerHoldingOpen()
+        /// <summary>True when the pointer is on the bar itself.</summary>
+        private bool IsPointerOverBar()
         {
             if (!TryGetPointerGeometry(out Point cursor, out Rect barRect))
             {
@@ -481,15 +477,36 @@ namespace RetroBar
                 return IsMouseOver;
             }
 
-            // Hidden: the sliver at the screen edge reveals the bar, so be generous about
-            // it. Shown: a small band around the bar keeps it open while it is being aimed
-            // at, instead of disappearing under the pointer.
-            double slack = _isAutoHidden ? 5 : 8;
+            return barRect.Contains(cursor);
+        }
 
-            return cursor.X >= barRect.Left - slack
-                && cursor.X <= barRect.Right + slack
-                && cursor.Y >= barRect.Top - slack
-                && cursor.Y <= barRect.Bottom + slack;
+        /// <summary>
+        /// True when the pointer is at the screen edge the taskbar hides behind - the area
+        /// that reveals an auto hidden taskbar. Only a few pixels: the bar must not pop up
+        /// just because the pointer passes near the edge.
+        /// </summary>
+        private bool IsPointerAtRevealEdge()
+        {
+            if (!GetCursorPos(out CursorPoint point))
+            {
+                return false;
+            }
+
+            var bounds = Screen.Bounds;
+            double scale = DpiScale > 0 ? DpiScale : 1;
+            int reveal = Math.Max(2, (int)Math.Round(4 * scale));
+
+            switch (AppBarEdge)
+            {
+                case AppBarEdge.Top:
+                    return point.Y >= bounds.Top - reveal && point.Y <= bounds.Top + reveal;
+                case AppBarEdge.Left:
+                    return point.X >= bounds.Left - reveal && point.X <= bounds.Left + reveal;
+                case AppBarEdge.Right:
+                    return point.X >= bounds.Right - reveal && point.X <= bounds.Right + reveal;
+                default:
+                    return point.Y >= bounds.Bottom - reveal && point.Y <= bounds.Bottom + reveal;
+            }
         }
 
         private bool TryGetPointerGeometry(out Point cursor, out Rect barRect)
@@ -535,17 +552,17 @@ namespace RetroBar
         private static extern bool GetCursorPos(out CursorPoint point);
 
         /// <summary>
-        /// Keeps auto hide working in both directions. The base window only animates when
-        /// one of its state flags *changes*, so a single lost event leaves the bar stuck in
-        /// whichever state it was in: it stayed on screen when it should have hidden, and it
-        /// stayed hidden when the pointer was already at the edge.
+        /// Asks for the hide/show animation the base window missed.
+        ///
+        /// The base window only animates when one of its state flags *changes*, so a single
+        /// lost mouse/drag event leaves the bar in the wrong state. This only reacts to an
+        /// actual change (it never re-requests an animation that is already running),
+        /// because restarting it on a timer is what made the animation lag and stutter.
         /// </summary>
         private void AutoHideWatchdog_Tick(object sender, EventArgs e)
         {
-            // Auto hide is a *mode* of the window: if the mode itself is lost (a re-created
-            // appbar after a display/desktop change can fall back to a normal bar), nothing
-            // hides any more until the mode is applied again - the behaviour that made the
-            // properties window magically "fix" it. Put the mode back if it went missing.
+            // Auto hide is a mode of the window. A re-created appbar can fall back to a
+            // normal bar, and then nothing hides any more until the mode is applied again.
             if (Settings.Instance.AutoHide && AllowsTransparency && AppBarMode != AppBarMode.AutoHide)
             {
                 ShellLogger.Debug("Taskbar: auto hide mode was lost, restoring it");
@@ -558,50 +575,34 @@ namespace RetroBar
                 return;
             }
 
-            // Menus that never reported being closed would keep auto hide off forever.
-            if (PruneOpenMenus())
-            {
-                OnPropertyChanged(nameof(AllowAutoHide));
-            }
+            PruneOpenMenus();
 
-            if (Mouse.LeftButton == MouseButtonState.Pressed)
+            // Let an animation that is under way finish.
+            if (DateTime.UtcNow < _autoHideAnimatingUntil)
             {
                 return;
             }
 
-            if (DateTime.UtcNow - _autoHideRequestedAt < AutoHideRequestInterval)
-            {
-                // An animation is already on its way.
-                return;
-            }
+            bool mustShow = HasOpenMenu
+                || (_startMenuOpen && Screen.Primary)
+                || Mouse.Captured != null
+                || Mouse.LeftButton == MouseButtonState.Pressed
+                || (_isAutoHidden ? IsPointerAtRevealEdge() : IsPointerOverBar());
 
-            if (_isAutoHidden)
-            {
-                // Hidden, but the pointer is at the edge: bring it up. Without this the bar
-                // only comes back if the base window happens to see a mouse enter - and when
-                // that is missed the taskbar can feel impossible to open.
-                if (IsPointerHoldingOpen())
-                {
-                    _autoHideRequestedAt = DateTime.UtcNow;
-                    OnPropertyChanged(nameof(AllowAutoHide));
-                }
+            bool desiredHidden = !mustShow;
 
-                return;
-            }
-
-            if (!AllowAutoHide)
+            if (desiredHidden == _lastDesiredHidden && _isAutoHidden == desiredHidden)
             {
                 return;
             }
 
-            // Give a fresh reveal (peek or the shell showing the bar) its moment.
-            if (DateTime.UtcNow - _autoHideShownAt < AutoHideGrace)
+            if (DateTime.UtcNow < _autoHideNextActionAt)
             {
                 return;
             }
 
-            // Everything says it may hide, yet it is still on screen: run the hide again.
-            _autoHideRequestedAt = DateTime.UtcNow;
+            _lastDesiredHidden = desiredHidden;
+            _autoHideNextActionAt = DateTime.UtcNow + AutoHideRetry;
             OnPropertyChanged(nameof(AllowAutoHide));
         }
 
@@ -630,6 +631,12 @@ namespace RetroBar
         {
             base.OnAutoHideAnimationBegin(isHiding);
 
+            _lastDesiredHidden = isHiding;
+
+            double delay = isHiding ? AutoHideDelayMs : AutoHideShowDelayMs;
+            double duration = isHiding ? AutoHideAnimationMs : AutoHideShowAnimationMs;
+            _autoHideAnimatingUntil = DateTime.UtcNow.AddMilliseconds(delay + duration).Add(AutoHideSettle);
+
             // Prevent focus indicators and tooltips while hidden
             ResetControlFocus();
 
@@ -649,11 +656,7 @@ namespace RetroBar
             base.OnAutoHideAnimationComplete(isHiding);
 
             _isAutoHidden = isHiding;
-
-            if (!isHiding)
-            {
-                _autoHideShownAt = DateTime.UtcNow;
-            }
+            _lastDesiredHidden = isHiding;
 
             if (isHiding && Settings.Instance.AutoHideTransparent && AllowsTransparency && AllowAutoHide)
             {

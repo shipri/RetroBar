@@ -297,25 +297,28 @@ window, a popup that swallows the mouse leave, or a desktop switch could leave t
 taskbar permanently shown — the classic "auto hide stopped until I opened the properties
 window".
 
-Two changes make that self-healing:
+The result should be invisible in normal use: a single, normal-length animation per state
+change, and a bar that keeps working when an event goes missing.
 
 - `ShouldAllowAutoHide()` no longer trusts the stale flags when the pointer really is
   away and nothing holds the bar open (no mouse capture, no pressed button);
-- a 500 ms watchdog re-requests the animation whenever the bar is in the wrong state, in
-  **both** directions: it asks for a hide when the bar should be gone but is still on
-  screen, and it brings the bar up when it is hidden and the pointer is already at the
-  screen edge (the base window only animates on state *changes*, so a missed mouse-enter
-  used to leave the taskbar with no way to come back — "hard to open");
-- an auto-hide bar has a reveal zone of a few pixels at the screen edge; while hidden, a
-  5 px band counts as "the pointer is here", and while shown an 8 px band keeps the bar
-  from vanishing out from under the pointer;
+- a watchdog (twice a second) only corrects the bar when its actual state does not match
+  what the pointer says it should be: it asks for a hide when the bar is still on screen
+  with the pointer away, and for a show when the bar is hidden and the pointer is already
+  at the screen edge (a missed mouse-enter otherwise left no way to open it). It never
+  re-requests an animation that is already running - it knows the animation timing of the
+  base window, so a correction is a single, normal-length animation instead of a restarted
+  one (restarting it made the slide lag and stutter);
+- the reveal area is the classic XP one: a few pixels (DPI-scaled) at the screen edge bring
+  the bar up, the pointer on the bar keeps it open, and nothing pops up just because the
+  pointer passes nearby;
 - the watchdog also restores the *mode* itself: if auto hide is enabled in the settings but
   the window ended up in normal-bar mode (which happens when the appbar is re-created
   after a display or desktop change), it switches back to auto hide instead of doing
   nothing until the properties window is opened;
-- menus that never reported being closed are pruned (they are tracked by object now
-  instead of by a counter, so a menu whose `Closed` event is missed can no longer disable
-  auto hide for good).
+- menus that never reported being closed are pruned (they are tracked by object instead of
+  by a counter, so a menu whose `Closed` event is missed can no longer disable auto hide
+  for good).
 
 ### Taskbar scale down to 50%
 The scale slider in *Properties → Taskbar* now goes from **50%** to 200% (it used to
