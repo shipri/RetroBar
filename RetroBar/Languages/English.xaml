@@ -82,6 +82,17 @@
     <s:String x:Key="unpin_from_taskbar">_Unpin from taskbar</s:String>
     <s:String x:Key="move_pinned_left">Move pinned button _left</s:String>
     <s:String x:Key="move_pinned_right">Move pinned button _right</s:String>
+    <x:Array x:Key="autohide_speed_values" Type="s:String">
+        <s:String>Immediately</s:String>
+        <s:String>Fast</s:String>
+        <s:String>Normal</s:String>
+    </x:Array>
+    <s:String x:Key="autohide_open_speed">Taskbar _appears:</s:String>
+    <s:String x:Key="autohide_open_speed_tip">How the taskbar comes up when the pointer touches the screen edge. "Immediately" has no sliding animation at all.</s:String>
+    <s:String x:Key="autohide_close_speed">Taskbar _hides:</s:String>
+    <s:String x:Key="autohide_close_speed_tip">How quickly the taskbar slides away when you leave it.</s:String>
+    <s:String x:Key="autohide_speed_default">Default</s:String>
+    <s:String x:Key="autohide_speed_default_tip">Restore the default speeds: the taskbar appears immediately and hides normally.</s:String>
     <s:String x:Key="lock_task_buttons">Lock the button order (no dragging)</s:String>
     <s:String x:Key="lock_task_buttons_tip">Keeps task and pinned buttons from being dragged around by accident. Use “Move pinned button left/right” in a button's context menu to rearrange pinned apps.</s:String>
     <s:String x:Key="reverse_pinned_order">Reverse the pinned button order</s:String>

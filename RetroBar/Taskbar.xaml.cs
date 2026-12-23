@@ -91,9 +91,11 @@ namespace RetroBar
 
             _maximizedWindowTimer.Tick += MaximizedWindowTimer_Tick;
 
-            _autoHideWatchdog = new DispatcherTimer(DispatcherPriority.Background)
+            _autoHideWatchdog = new DispatcherTimer(DispatcherPriority.Input)
             {
-                Interval = TimeSpan.FromMilliseconds(500)
+                // Fast enough that reaching for the edge feels instant; the tick itself only
+                // reads the cursor and the bar rectangle.
+                Interval = TimeSpan.FromMilliseconds(100)
             };
             _autoHideWatchdog.Tick += AutoHideWatchdog_Tick;
             _autoHideWatchdog.Start();
@@ -129,6 +131,8 @@ namespace RetroBar
             UpdateStartButton();
 
             AutoHideElement = TaskbarContentControl;
+
+            ApplyAutoHideTimings();
 
             PropertyChanged += Taskbar_PropertyChanged;
 
@@ -277,6 +281,10 @@ namespace RetroBar
             else if (e.PropertyName == nameof(Settings.ShowStartButtonMultiMon))
             {
                 UpdateStartButton();
+            }
+            else if (e.PropertyName == nameof(Settings.AutoHideOpenSpeed) || e.PropertyName == nameof(Settings.AutoHideCloseSpeed))
+            {
+                ApplyAutoHideTimings();
             }
             else if (e.PropertyName == nameof(Settings.AutoHideTransparent))
             {
@@ -466,6 +474,44 @@ namespace RetroBar
             // Hidden: only the few pixels at the screen edge bring the bar up.
             // Shown:   the pointer on the bar keeps it open.
             return _isAutoHidden ? !IsPointerAtRevealEdge() : !IsPointerOverBar();
+        }
+
+        /// <summary>
+        /// Maps the two speed settings onto the animation timings of the base appbar window.
+        /// </summary>
+        private void ApplyAutoHideTimings()
+        {
+            switch (Settings.Instance.AutoHideOpenSpeed)
+            {
+                case AutoHideSpeed.Immediate:
+                    AutoHideShowDelayMs = 0;
+                    AutoHideShowAnimationMs = 0;
+                    break;
+                case AutoHideSpeed.Fast:
+                    AutoHideShowDelayMs = 0;
+                    AutoHideShowAnimationMs = 60;
+                    break;
+                default:
+                    AutoHideShowDelayMs = 0;
+                    AutoHideShowAnimationMs = 150;
+                    break;
+            }
+
+            switch (Settings.Instance.AutoHideCloseSpeed)
+            {
+                case AutoHideSpeed.Immediate:
+                    AutoHideDelayMs = 0;
+                    AutoHideAnimationMs = 0;
+                    break;
+                case AutoHideSpeed.Fast:
+                    AutoHideDelayMs = 150;
+                    AutoHideAnimationMs = 150;
+                    break;
+                default:
+                    AutoHideDelayMs = 400;
+                    AutoHideAnimationMs = 300;
+                    break;
+            }
         }
 
         /// <summary>True when the pointer is on the bar itself.</summary>

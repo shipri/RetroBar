@@ -213,6 +213,34 @@
                             <CheckBox IsChecked="{Binding Source={x:Static Settings:Settings.Instance}, Path=AutoHide, UpdateSourceTrigger=PropertyChanged}">
                                 <Label Content="{DynamicResource enable_auto_hide}" />
                             </CheckBox>
+                            <DockPanel IsEnabled="{Binding Source={x:Static Settings:Settings.Instance}, Path=AutoHide}">
+                                <Label VerticalAlignment="Center"
+                                       Target="{Binding ElementName=cboAutoHideOpenSpeed}">
+                                    <AccessText Text="{DynamicResource autohide_open_speed}"
+                                                ToolTip="{DynamicResource autohide_open_speed_tip}" />
+                                </Label>
+                                <ComboBox x:Name="cboAutoHideOpenSpeed"
+                                          ItemsSource="{DynamicResource autohide_speed_values}"
+                                          SelectedIndex="{Binding Source={x:Static Settings:Settings.Instance}, Path=AutoHideOpenSpeed, UpdateSourceTrigger=PropertyChanged, Converter={StaticResource enumConverter}}" />
+                            </DockPanel>
+                            <DockPanel IsEnabled="{Binding Source={x:Static Settings:Settings.Instance}, Path=AutoHide}">
+                                <Label VerticalAlignment="Center"
+                                       Target="{Binding ElementName=cboAutoHideCloseSpeed}">
+                                    <AccessText Text="{DynamicResource autohide_close_speed}"
+                                                ToolTip="{DynamicResource autohide_close_speed_tip}" />
+                                </Label>
+                                <ComboBox x:Name="cboAutoHideCloseSpeed"
+                                          ItemsSource="{DynamicResource autohide_speed_values}"
+                                          SelectedIndex="{Binding Source={x:Static Settings:Settings.Instance}, Path=AutoHideCloseSpeed, UpdateSourceTrigger=PropertyChanged, Converter={StaticResource enumConverter}}" />
+                            </DockPanel>
+                            <Button x:Name="btnAutoHideSpeedDefault"
+                                    HorizontalAlignment="Left"
+                                    Margin="0,2,0,4"
+                                    Padding="8,1"
+                                    Content="{DynamicResource autohide_speed_default}"
+                                    ToolTip="{DynamicResource autohide_speed_default_tip}"
+                                    IsEnabled="{Binding Source={x:Static Settings:Settings.Instance}, Path=AutoHide}"
+                                    Click="BtnAutoHideSpeedDefault_OnClick" />
                             <CheckBox x:Name="cbShowBadges"
                                       IsChecked="{Binding Source={x:Static Settings:Settings.Instance}, Path=ShowTaskBadges, UpdateSourceTrigger=PropertyChanged}">
                                 <Label Content="{DynamicResource show_badges}" />

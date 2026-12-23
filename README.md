@@ -311,7 +311,13 @@ change, and a bar that keeps working when an event goes missing.
   one (restarting it made the slide lag and stutter);
 - the reveal area is the classic XP one: a few pixels (DPI-scaled) at the screen edge bring
   the bar up, the pointer on the bar keeps it open, and nothing pops up just because the
-  pointer passes nearby;
+  pointer passes nearby. The pointer is checked every 100 ms while the bar is hidden, so
+  reaching for the edge feels instant;
+- **the two speeds are settings** (*Properties → Taskbar*, right below "Enable auto hide"):
+  **Taskbar appears** and **Taskbar hides**, each *Immediately* / *Fast* / *Normal*, plus a
+  **Default** button. The shipped default is *Immediately* for appearing (no sliding
+  animation - the bar is simply there) and *Normal* for hiding. *Normal* is the original
+  behaviour (150 ms slide in, 400 ms grace + 300 ms slide out); *Fast* shortens both;
 - the watchdog also restores the *mode* itself: if auto hide is enabled in the settings but
   the window ended up in normal-bar mode (which happens when the appbar is re-created
   after a display or desktop change), it switches back to auto hide instead of doing

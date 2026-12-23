@@ -505,6 +505,23 @@ namespace RetroBar.Utilities
             set => Set(ref _preservePinnedTaskOrder, value);
         }
 
+        // Speed of the auto hide reveal (the bar coming up when the pointer touches the
+        // screen edge) and of the hide. Separate, because the usual complaint is only about
+        // one of the two.
+        private AutoHideSpeed _autoHideOpenSpeed = AutoHideSpeed.Immediate;
+        public AutoHideSpeed AutoHideOpenSpeed
+        {
+            get => _autoHideOpenSpeed;
+            set => Set(ref _autoHideOpenSpeed, value);
+        }
+
+        private AutoHideSpeed _autoHideCloseSpeed = AutoHideSpeed.Normal;
+        public AutoHideSpeed AutoHideCloseSpeed
+        {
+            get => _autoHideCloseSpeed;
+            set => Set(ref _autoHideCloseSpeed, value);
+        }
+
         // Prevents task buttons from being dragged, so the order cannot change by accident.
         private bool _lockTaskButtons = true;
         public bool LockTaskButtons
@@ -715,6 +732,15 @@ namespace RetroBar.Utilities
     {
         System,
         Dark
+    }
+
+    /// <summary>How quickly the auto hidden taskbar comes up or goes away.</summary>
+    public enum AutoHideSpeed
+    {
+        /// <summary>No animation at all - the bar is simply there / simply gone.</summary>
+        Immediate,
+        Fast,
+        Normal
     }
 
     public enum ClosedPinnedAppDisplay

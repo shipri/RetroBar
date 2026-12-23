@@ -477,6 +477,23 @@ namespace RetroBar
             }
         }
 
+        private void BtnAutoHideSpeedDefault_OnClick(object sender, RoutedEventArgs e)
+        {
+            // The shipped defaults: appear at once, hide with the normal animation.
+            Settings.Instance.AutoHideOpenSpeed = AutoHideSpeed.Immediate;
+            Settings.Instance.AutoHideCloseSpeed = AutoHideSpeed.Normal;
+
+            if (cboAutoHideOpenSpeed.SelectedItem == null)
+            {
+                cboAutoHideOpenSpeed.SelectedIndex = (int)Settings.Instance.AutoHideOpenSpeed;
+            }
+
+            if (cboAutoHideCloseSpeed.SelectedItem == null)
+            {
+                cboAutoHideCloseSpeed.SelectedIndex = (int)Settings.Instance.AutoHideCloseSpeed;
+            }
+        }
+
         private void CboMiddleMouseAction_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
         {
             if (cboMiddleMouseAction.SelectedItem == null)
